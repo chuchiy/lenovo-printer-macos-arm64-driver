@@ -6,6 +6,27 @@ Apple Silicon · macOS 27 · CUPS 2.3 · USB
 
 详见 [LJ2405D 驱动分析与研究过程](LJ2405D-驱动分析与研究过程.md)，包括中间实验、纸面结果、Git 改动位置及下一步测试计划。
 
+## 一键构建
+
+在仓库根目录运行。首次检出需要初始化子模块。已初始化的工作区直接运行 `./build.sh` 即可。需要 macOS、Xcode 命令行工具、CMake 和系统 CUPS 工具，构建本身不依赖联想驱动或 Rosetta。
+
+```sh
+git submodule update --init third_party/brlaser
+./build.sh
+python3 research/compare.py --baseline --build-dir build
+```
+
+[构建脚本](build.sh) 从固定提交导出临时副本，先编译上游并运行单元测试，再应用 [C++ 补丁](research/lj2405d-600dpi.patch)、编译试验版并同步修改 PPD。构建不改动子模块，未提交的子模块修改不会参与构建。默认产物如下。
+
+| 版本 | 过滤器 | 配套 PPD |
+|---|---|---|
+| 原版 | `build/stock/rastertobrlaser` | `build/stock/brl2300d.ppd` |
+| LJ2405D 适配版 | `build/trial/rastertobrlaser` | `build/trial/lj2405d.ppd` |
+
+`build/brdecode` 用于离线解码。也可运行 `./build.sh 新目录`，复验时传入相同的 `--build-dir`。再次运行脚本会更新它创建的输出目录。改动补丁后请重新构建。省略 `--build-dir` 时，对比脚本会调用同一构建脚本，在临时目录重新构建。
+
+**仅供测试**。此命令不安装、不打印。PPD 保留上游的系统过滤器路径，尚未配置为正式安装包。对比脚本直接调用对应的可执行文件。不要将这些 PPD 直接添加到系统队列。
+
 ## 为什么选 brlaser
 
 - **现有联想驱动**。测试队列 `Lenovo_LJ2405D` 的 PPD 为 4.0.6。系统调用 `rastertobrother2300` 4.0.1（x86_64 和 i386）及 `commandtobrother` 4.5.2（x86_64），均无 arm64。当前通过 Rosetta 运行。[苹果公告](https://support.apple.com/zh-cn/102527)将通用支持截止在 macOS 27，28 的旧游戏例外不涵盖它们。[联想驱动列表](https://www.lenovoimage.com/index.php/services/servers_drivers?OS=%E5%85%A8&ProCode=48001751&baseclass=&cat_id=2&key_words=)中适配 LJ2405D 的 Mac 包未标明原生 arm64。
@@ -100,7 +121,7 @@ python3 research/compare.py --baseline
 
 本机安装包文件名为 4.0.3，队列 PPD 为 4.0.6，两者版本字段不同。保留当前文件副本便于比较，尚未验证仅重新安装此 DMG 能否完整还原。备份 Intel 驱动无法恢复 macOS 28 移除的翻译能力。
 
-**第二阶段验证应用打印**。通过第一阶段后，再为实验版建立独立过滤器路径与专属 PPD，指向同一个 USB URI，队列建议命名为 `LJ2405D_ARM_Test`。应先核对路径、所有权、执行权限和签名，再由 CUPS 做完整检查。当前脚本中的临时 PPD 沿用上游过滤器路径，不可直接安装。保持原默认队列，只在打印对话框里手动选择测试队列，一次只用一个队列。验证预览、中文 PDF、灰阶图、四角定位线、奇数页双面及连续作业。若出错，取消测试任务，切回原队列，只移除新建的测试队列和专用文件。不要重置打印系统或覆盖联想目录。
+**第二阶段验证应用打印**。通过第一阶段后，再为实验版建立独立过滤器路径与专属 PPD，指向同一个 USB URI，队列建议命名为 `LJ2405D_ARM_Test`。应先核对路径、所有权、执行权限和签名，再由 CUPS 做完整检查。构建生成的 PPD 沿用上游过滤器路径，不可直接安装。保持原默认队列，只在打印对话框里手动选择测试队列，一次只用一个队列。验证预览、中文 PDF、灰阶图、四角定位线、奇数页双面及连续作业。若出错，取消测试任务，切回原队列，只移除新建的测试队列和专用文件。不要重置打印系统或覆盖联想目录。
 
 | 实机记录 | 结果 |
 |---|---|

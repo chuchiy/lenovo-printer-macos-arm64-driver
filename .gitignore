@@ -1,0 +1,25 @@
+/build/
+__pycache__/
+.DS_Store
+
+# Local documents and printer jobs
+*.docx
+*.pdf
+*.txt
+!research/baseline.txt
+*.prn
+*.ras
+*.pbm
+*.pwg
+*.urf
+*.log
+
+# Device settings, backups and vendor installers
+*.ppd
+*.plist
+lpoptions
+LJ2405D-backup*/
+*.bundle
+*.zip
+*.dmg
+*.pkg
