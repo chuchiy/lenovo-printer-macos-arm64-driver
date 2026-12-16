@@ -1,0 +1,20 @@
+--- a/src/main.cc
++++ b/src/main.cc
+@@ -52 +52,2 @@
+-  return cupsRasterReadPixels(ras, buf.data(), buf.size()) == buf.size();
++  std::fill_n(buf.begin(), 3, 0);
++  return cupsRasterReadPixels(ras, buf.data() + 3, buf.size() - 3) == buf.size() - 3;
+@@ -195 +196 @@
+-                      header.cupsBytesPerLine,
++                      header.cupsBytesPerLine + 3,
+--- a/src/job.cc
++++ b/src/job.cc
+@@ -97 +97 @@
+-    fputs("\033&l2S", out_);
++    fputs(page_params_.tumble ? "\033&l2S" : "\033&l1S", out_);
+@@ -130 +130 @@
+-  const int lines_per_band = 64;
++  const int lines_per_band = 128;
+@@ -149 +149 @@
+-  fputs("1030M\f", out_);
++  fputs("\f", out_);
