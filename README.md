@@ -1,58 +1,57 @@
 # 在 Apple Silicon Mac 上用 brlaser 驱动联想 LJ2405D
 
-**全新安装无需联想安装包、旧打印队列或 Rosetta。** 用 USB 直连 LJ2405D，编译并安装原生 arm64 的 [brlaser 6.2.8](https://github.com/Owl-Maintain/brlaser/tree/edf2770c4573973d5b90ce57ec407e675348c196)。安装后在“预览”等应用里选择 **LJ2405D_ARM_Test** 即可打印。
+**全新安装只需一个 Bash 脚本，无需 Python、联想安装包、旧打印队列或 Rosetta。** 用 USB 直连 LJ2405D，编译并安装原生 arm64 的 [brlaser 6.2.8](https://github.com/Owl-Maintain/brlaser/tree/edf2770c4573973d5b90ce57ec407e675348c196)。安装后在“预览”等应用里选择 **LJ2405D_ARM_Test** 即可打印。
 
 已在有联想队列的 macOS 27.0.1、CUPS 2.3 上实测 A4 普通纸、600 dpi、单面和长短边双面。**全新安装流程已做模拟测试，尚未在干净系统或 macOS 28 上实测。** [兼容性说明](#macos-28-和联想旧驱动)列出了需要验证的条件。
 
 ## 全新安装
 
-准备好 Xcode 命令行工具、Git、CMake 和 Python 3。首次使用 Mac 可先看[准备环境](#准备环境)。打开打印机电源，只连接一台 LJ2405D。若已有打印机，先记下默认值并等任务完成。已存在 `LJ2405D_ARM_Test` 时，直接跳到第 5 行检查。
+需要 Xcode 命令行工具、Git 和 CMake，首次使用可先看[准备环境](#准备环境)。打开打印机电源，只连接一台 LJ2405D。若已有打印机，先记下默认值并等任务完成。
 
-在“终端”里用当前登录用户**逐行执行**，任何一行报错就停下。只有第 4 行会安装驱动并添加队列。不要加 `sudo`。这 5 行都不会出纸。
+在“终端”里用当前登录用户**逐行执行**。前两行下载并进入项目，第三行完成编译、测试、安装和检查。已有完整仓库时，在仓库根目录只运行第三行。不要加 `sudo`。这些命令不会出纸。
 
 ```sh
 git clone --recurse-submodules https://github.com/chuchiy/lenovo-printer-macos-arm64-driver.git
 cd lenovo-printer-macos-arm64-driver
-./build.sh
-python3 research/test_queue.py install --standalone
-python3 research/test_queue.py check --standalone
+./build.sh --install
 ```
 
-| 行 | 做什么 | 成功标志 |
-|---|---|---|
-| 1 | 下载项目和固定版本的 brlaser 源码 | 子模块检出成功。直接下载仓库 ZIP 会缺源码 |
-| 2 | 进入仓库根目录 | 后续命令都在这里执行 |
-| 3 | 编译并运行上游测试 | 4 项通过，过滤器显示 `arm64` |
-| 4 | 查找 USB 设备，生成专用 PPD，安装原版过滤器并新建不共享的队列 | 在 macOS 弹窗中完成管理员验证，看到 `Installed LJ2405D_ARM_Test (stock).` |
-| 5 | 检查安装文件、架构、签名、队列地址和 PPD | 看到 `Test filter and queue verified.`，可进入[日常打印](#日常打印) |
+脚本先检查队列和 USB 设备，再从固定版本的源码临时编译原版 brlaser。上游 4 项测试和专用 PPD 检查通过后，macOS 会弹出管理员验证窗口。授权后脚本安装 arm64 过滤器，添加不共享的队列，并核对安装结果。看到 `Installed and verified LJ2405D_ARM_Test (stock).` 即可进入[日常打印](#日常打印)。
+
+如果已有 `LJ2405D_ARM_Test`，请直接运行 `./build.sh --check`，无需重复安装。遇到错误请先停下，查看[常见问题](#常见问题)。
 
 无需先在“系统设置”中添加打印机，也无需手填设备地址。脚本不会主动指定默认打印机。原来没有任何队列时，系统可能将第一台打印机设为默认。已有联想默认队列且希望沿用它的地址时，可用[已有队列安装](#已有队列安装)。
 
 <details>
-<summary>查看安装和检查实际调用的 9 个系统工具及参数（无需手动执行）</summary>
+<summary>查看编译、安装和检查实际调用的命令（无需手动执行）</summary>
 
 正常安装时，**写入系统的只有 3 条命令**。用 `mkdir` 建目录，`install` 放入过滤器，`lpadmin` 添加队列。其他工具负责查询、校验和请求授权。
 
-下表按调用顺序列出 [test_queue.py](research/test_queue.py) 的命令，重复检查合并列出。`<USB地址>` 代表完整设备地址，可能包含序列号，请勿公开。`<临时PPD>` 是脚本从上游 PPD 生成的专用文件，仅在安装期间存在。`<原版过滤器>` 是仓库内 `build/stock/rastertobrlaser` 的绝对路径。
+下表按调用顺序列出 [build.sh](build.sh) 的主要命令，重复检查合并列出。`<USB地址>` 代表完整设备地址，可能包含序列号，请勿公开。`<临时PPD>` 是脚本从上游 PPD 生成的专用文件，仅在安装期间存在。`<原版过滤器>` 指本次临时构建的 `stock/rastertobrlaser`，脚本退出时会清理临时目录。
 
-| 第 4 行的内部命令 | 用途 |
+| 脚本内部命令 | 用途 |
 |---|---|
 | `lpstat -l -e` | 列出可用队列。安装前和添加队列前均检查同名冲突 |
 | `lpstat -o <已有队列名>` | 仅对已有的 LJ2405D USB 队列检查未完成任务 |
 | `lpinfo -v` | 只接受唯一一条型号完全匹配的 `direct usb://Lenovo/LJ2405D`，保留查询参数 |
 | `lpstat -d` | 已有队列时，比较安装前后的默认值 |
+| `git -C <子模块目录> archive <固定提交> \| tar -xf - -C <临时源码目录>` | 导出固定版本源码，不使用子模块工作区里的改动 |
+| `cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64` | 在临时源码目录配置 arm64 构建 |
+| `cmake --build build -j4` | 编译原版过滤器、测试程序并生成上游 PPD |
+| `ctest --test-dir build --output-on-failure` | 执行 4 项上游测试，失败则停止 |
 | `lipo -verify_arch arm64 <原版过滤器>` | 核对架构 |
 | `codesign --verify --strict <原版过滤器>` | 核对签名 |
+| `awk` | 写入专用过滤器路径和机型，只保留 A4、600 dpi，保留原版双面设置 |
 | `cupstestppd -I filters <临时PPD>` | 安装前检查 PPD 结构，暂时跳过过滤器路径 |
 | `/usr/bin/osascript -e 'on run argv' -e 'do shell script (item 1 of argv) with administrator privileges' -e 'end run' '<文件命令>'` | 弹出系统管理员验证窗口。脚本将下面两行用 `&&` 连接后作为一个参数传入 |
 | `/bin/mkdir -m 755 /Library/Printers/LJ2405D_ARM_Test` | 创建专用目录 |
-| `/usr/bin/install -o root -g wheel -m 755 <原版过滤器> /Library/Printers/LJ2405D_ARM_Test/rastertobrlaser` | 安装过滤器。脚本随后检查权限、文件内容，并对安装副本重复架构和签名检查 |
+| `/usr/bin/install -o root -g wheel -m 755 <原版过滤器> /Library/Printers/LJ2405D_ARM_Test/rastertobrlaser` | 安装过滤器。随后用 `stat` 检查权限，`cmp` 比较文件内容，并复核架构和签名 |
 | `cupstestppd <临时PPD>` | 检查 PPD 和已安装的过滤器路径 |
 | `lpadmin -p LJ2405D_ARM_Test -D LJ2405D_ARM_Test -v <USB地址> -P <临时PPD> -o printer-is-shared=false -E` | 添加并启用队列，关闭共享 |
 | `lpstat -v LJ2405D_ARM_Test` | 核对队列使用的 USB 地址与发现结果一致 |
 | `cupstestppd /etc/cups/ppd/LJ2405D_ARM_Test.ppd` | 检查 CUPS 实际保存的 PPD |
 
-第 5 行只读。Python 检查安装目录、所有者、权限、机型和过滤器路径，并调用以下命令。核对的是队列保存的地址，无需重新发现设备。
+单独运行 `./build.sh --check` 只读。脚本用 `stat` 和 `grep` 检查安装目录、所有者、权限、机型和过滤器路径，并调用以下命令。核对的是队列保存的地址，无需重新发现设备。
 
 ```sh
 lipo -verify_arch arm64 /Library/Printers/LJ2405D_ARM_Test/rastertobrlaser
@@ -82,46 +81,39 @@ uname -m
 xcode-select -p
 git --version
 cmake --version
-python3 --version
 command -v cups-config ppdc cupstestppd lpadmin lpstat lpinfo
 ```
 
 - 缺 Xcode 命令行工具时，运行 `xcode-select --install`，按提示完成安装。
-- 已安装 [Homebrew](https://brew.sh/) 时，可用 `brew install cmake python` 补齐缺少的工具。
+- 已安装 [Homebrew](https://brew.sh/) 时，可用 `brew install cmake` 安装 CMake。
 - 最后一行应列出六个 CUPS 工具的路径。缺失时先检查系统环境。离线对比还需要 `cupsfilter`。
 
 ## 一键构建
 
-已有仓库时，在仓库根目录执行以下两行即可完成[全新安装](#全新安装)的前 3 步。
+**只想编译或做离线验证时**，在仓库根目录逐行执行。首次检出没有子模块时需要第一行，已完整克隆时可以跳过。直接下载 ZIP 会缺少子模块源码。
 
 ```sh
 git submodule update --init third_party/brlaser
 ./build.sh
+./build.sh --stage
 ```
 
-构建不会安装或打印。默认安装使用 `build/stock/rastertobrlaser`。请勿直接添加 `build/stock/brl2300d.ppd`，其中仍是上游路径。安装脚本会自动生成专用 PPD，日常使用无需实验版或 24 像素补偿。
-
-如需在安装前单独检查，可选用以下命令。第一行离线生成并检查 `build/LJ2405D_ARM_Test-stock.ppd`，第二行只查找 USB 设备，不显示序列号。
-
-```sh
-python3 research/test_queue.py stage
-python3 research/test_queue.py discover
-```
+不带参数的 `./build.sh` 会把原版和实验版保存在 `build/` 下，`--stage` 生成并检查 `build/LJ2405D_ARM_Test-stock.ppd`。请勿直接安装上游的 `build/stock/brl2300d.ppd`，其中仍是上游过滤器路径。日常安装只运行 `./build.sh --install`，它会独立编译原版，不用提前构建，也不应用实验版的 24 像素补偿。
 
 ## 已有队列安装
 
-如果原队列名为 `Lenovo_LJ2405D`、对应 USB 直连的 LJ2405D 且仍为默认，可沿用已实测的安装方式。先完成[一键构建](#一键构建)，按需[备份](#备份和回退)。以下命令替代全新安装的第 4、5 行。原队列必须空闲，脚本会核对两个队列的 USB 地址和原默认值。
+如果原队列名为 `Lenovo_LJ2405D`、对应 USB 直连的 LJ2405D 且仍为默认，可以沿用该队列的设备地址。按需[备份](#备份和回退)后，等原队列空闲，再用以下命令替代全新安装的第三行。脚本会自动编译，核对两个队列的 USB 地址和原默认值。两种安装方式只选一种。
 
 ```sh
-python3 research/test_queue.py install
-python3 research/test_queue.py check
+./build.sh --install --from-lenovo
 ```
 
 ## 检查安装
 
-全新安装后可以随时运行第 5 行复查。若要查看队列状态、默认打印机和可选纸型，执行以下命令。检查不会出纸，无法确认实际打印方向或纸面质量。
+安装时自动检查，也可单独运行以下命令复查。第一行检查安装文件和队列，无需重新编译。后两行显示队列状态、默认打印机和打印选项。检查不会出纸，无法确认实际打印方向或纸面质量。
 
 ```sh
+./build.sh --check
 lpstat -p LJ2405D_ARM_Test -d
 lpoptions -p LJ2405D_ARM_Test -l | grep -E '^(PageSize|Resolution|Duplex)/'
 ```
@@ -148,11 +140,11 @@ lp -d LJ2405D_ARM_Test -o media=A4 -o sides=two-sided-short-edge "/路径/文档
 | 现象 | 处理方法 |
 |---|---|
 | 构建提示未初始化 brlaser 或版本不符 | 按[一键构建](#一键构建)重新初始化子模块并构建 |
-| 找不到 USB 设备或发现多台同型号设备 | 检查电源和 USB 连接，只保留一台 LJ2405D，再运行 `python3 research/test_queue.py discover`。仍找不到时在本机查看 `lpinfo -v`，不要猜地址或公开序列号 |
-| 提示原队列不存在或默认值不同 | 确认使用了全新安装的 `--standalone`，无需创建联想队列或修改默认值 |
+| 找不到 USB 设备或发现多台同型号设备 | 检查电源和 USB 连接，只保留一台 LJ2405D，再运行 `./build.sh --discover`。仍找不到时在本机查看 `lpinfo -v`，不要猜地址或公开序列号 |
+| 提示原队列不存在或默认值不同 | 使用全新安装命令 `./build.sh --install`，无需创建联想队列或修改默认值 |
 | 队列名或目录已占用 | 先核对是否为本项目安装。不要覆盖、手动删除或重置打印系统 |
 | 添加队列时提示传统打印机驱动已弃用 | 实测系统上仍能安装。若系统拒绝添加队列，停止并检查 CUPS 兼容性 |
-| 提示过滤器失败或缺少过滤器 | 运行第 5 行核对专用 PPD 和过滤器。不要将过滤器指向仓库或临时目录 |
+| 提示过滤器失败或缺少过滤器 | 运行 `./build.sh --check` 核对专用 PPD 和过滤器。不要将过滤器指向仓库或临时目录 |
 | 任务停在队列里 | 在“打印中心”检查暂停、缺纸和连接状态。用 `lpstat -o LJ2405D_ARM_Test` 查看任务，避免重复提交 |
 | 纸面倾斜或尺寸不对 | 理齐纸叠，让纸盒导板贴住纸边，核对 A4 和 100% 缩放。可按[实验说明](research/experiments.md#扩展离线验证)生成标定页 |
 
@@ -161,7 +153,7 @@ lp -d LJ2405D_ARM_Test -o media=A4 -o sides=two-sided-short-edge "/路径/文档
 **全新安装的卸载方法**　如有其他默认打印机，先在系统设置中恢复原默认值。等队列空闲后，在仓库根目录执行下面一行。无需连接打印机，也无需联想队列。
 
 ```sh
-python3 research/test_queue.py remove --standalone
+./build.sh --remove
 ```
 
 脚本检查队列归属、未完成任务和专用文件。卸载只移除 `LJ2405D_ARM_Test` 和专用过滤器。没有旧队列时，卸载后不会自动获得其他可用驱动。
@@ -169,8 +161,8 @@ python3 research/test_queue.py remove --standalone
 **已有联想默认队列的回退方法**　若应用打印后默认值从 `Lenovo_LJ2405D` 变为测试队列，可执行第一行恢复。只想切回原队列就到此为止。需要卸载时，确认两个队列空闲后再执行第二行。
 
 ```sh
-python3 research/test_queue.py restore-default
-python3 research/test_queue.py remove
+./build.sh --restore-default
+./build.sh --remove --from-lenovo
 ```
 
 **安装前备份（可选）**　已有原厂驱动和 `Lenovo_LJ2405D` 队列时，可运行下列脚本。默认安装包为 `$HOME/Downloads/LenovoPrinterDrivers_4.0.3.dmg`，位置不同时将实际路径作为第一个参数传入。

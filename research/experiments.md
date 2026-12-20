@@ -13,7 +13,7 @@
 
 ## 一键构建
 
-在仓库根目录运行。首次检出需要初始化子模块。已初始化的工作区直接运行 `./build.sh` 即可。需要 macOS、Xcode 命令行工具、CMake 和系统 CUPS 工具，构建本身不依赖联想驱动或 Rosetta。
+在仓库根目录运行。首次检出需要初始化子模块。已初始化的工作区直接运行 `./build.sh` 即可。需要 macOS、Xcode 命令行工具、CMake 和系统 CUPS 工具，日常构建和安装只执行 `build.sh`，不依赖 Python、联想驱动或 Rosetta。下列离线研究和模拟测试使用 Python 3。
 
 ```sh
 git submodule update --init third_party/brlaser
@@ -72,10 +72,10 @@ python3 research/compare.py --baseline
 ```sh
 uv run research/samples.py
 python3 research/compare.py --baseline --build-dir build --extended
-python3 research/test_queue_safety.py
+LJ2405D_TEST_BUILD=1 python3 research/test_queue_safety.py
 ```
 
-扩展检查包括标定、中文灰阶、三页双面末面空白、A/B 单页，以及实验版拒绝错误机型标记、纸型和分辨率。去掉 `--baseline` 可以实时对照联想过滤器，额外核验标定页解码摘要。最后一条命令用模拟队列检查回退逻辑。
+扩展检查包括标定、中文灰阶、三页双面末面空白、A/B 单页，以及实验版拒绝错误机型标记、纸型和分辨率。去掉 `--baseline` 可以实时对照联想过滤器，额外核验标定页解码摘要。最后一条命令加载 `build.sh` 的 Bash 函数，在临时目录模拟 USB 发现、安装、默认值保护和回退。设置 `LJ2405D_TEST_BUILD=1` 会额外执行一次真实的原版编译，队列和管理员操作仍由测试替代。
 
 生成样稿后，`--extended` 与 `--export-stock 新目录` 组合会同时导出各参与驱动的 `calibration-*.prn`。纸面比较须使用同一份 `calibration.pdf` 和 100% 缩放，量取 100 mm 标尺及四角长线交点到纸边的距离。交点设计净距为 10 mm。
 
