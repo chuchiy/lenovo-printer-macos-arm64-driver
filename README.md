@@ -2,7 +2,7 @@
 
 Apple Silicon · macOS 27 · CUPS 2.3 · USB
 
-**第一阶段实机验证通过。** LJ2405D 已正常打印 ARM64 实验版 brlaser 生成的 A4、600 dpi 单面、长边和短边双面短文本。实测借用现有队列发送原始数据，尚未安装新驱动。未经修改的上游版本、应用打印、精确定位和长文档仍待实机验证。
+**推荐使用原版 brlaser 的 arm64 过滤器和专用测试 PPD。** 2026-12-20 在 macOS 27.0.1 上实测，原版已通过 A4、600 dpi 单面和双面短文本、预览中文图文打印、三页双面、连续多份和 USB 重连。保留联想默认队列，应用中手动选择 `LJ2405D_ARM_Test`。四角净距、长文档、其他纸型和 macOS 28 仍待验证。
 
 详见 [LJ2405D 驱动分析与研究过程](LJ2405D-驱动分析与研究过程.md)，包括中间实验、纸面结果、Git 改动位置及下一步测试计划。
 
@@ -44,13 +44,13 @@ python3 research/compare.py --baseline --build-dir build
 | 进入页面数据 | PJL 进入 PCL，ESC *b1030m | 相同 | 相同 |
 | A4 可打印区域，单位 pt | 12 12 583 830 | 8 8 587 826 | 与联想一致，每行左侧补 3 个零字节 |
 | 单面、长边、短边指令 | ESC &l0S、1S、2S | 0S、2S、2S，长边背面旋转 | 0S、1S、2S，取消 PPD 背面旋转 |
-| 常规分块、页尾 | 首块 128 行，换页 | 64 行，1030M 后换页 | 128 行上限，直接换页 |
+| 常规分块、页尾 | 首块 128 行，换页 | 64 行，1030M 后换页 | 128 行上限，保留上游 1030M 后换页 |
 
-原版短文本第一页的首个墨点包围框左上角为 (84,14)，联想为 (75,47)。只改 A4 区域时变成 (51,47)，所以在 600 dpi 下补 24 像素。这里比较的是解码图像坐标，纸面还要实测。两套双面策略可能产生相同纸面效果，实验版选取与联想相同的指令便于对照。
+原版短文本第一页的首个墨点包围框左上角为 (84,14)，联想为 (75,47)。只改 A4 区域时变成 (51,47)，所以在 600 dpi 下补 24 像素。这些是解码图像坐标，纸面净距仍待测量。原版和初版实验补丁的双面翻页方向均已实测正确。
 
 **实验版通过 12/12 个解码页面 SHA-256 比较及 6/6 个装订指令检查。** [原始记录](research/baseline.txt)每行依次为样稿、模式、驱动、指令、两页摘要。`stock` 是上游对照，`trial` 是实验版。上游 4 个单元测试全部通过。两个构建均经 `file` 确认为 arm64。PPD 用 `cupstestppd -I filters` 检查结构，跳过尚未安装的过滤器路径。
 
-**验证边界**。两种驱动的作业头、纸盒选择、压缩字节流仍有区别。PBM 相同无法证明固件接收、出纸方向或边缘裁切正常。也不能从 PCL 入口推断通用 PCL 驱动可用。未覆盖灰度、图片、中文细线、奇数页、多份、其他纸型、其他分辨率、耗材状态或 macOS 28 系统集成。[实验补丁](research/lj2405d-600dpi.patch)固定了 600 dpi 偏移，正式使用前应将改动限制到本机型和验证过的模式。
+**验证边界**。两种驱动的作业头、纸盒选择、压缩字节流仍有区别。PBM 相同无法证明固件接收、出纸方向或边缘裁切正常。也不能从 PCL 入口推断通用 PCL 驱动可用。基础对比只覆盖文本。扩展测试见下文。[实验补丁](research/lj2405d-600dpi.patch)仅接受带专用 PPD 标记的 A4、600 dpi 光栅。标记用于核对配置，不能识别物理设备。当前精简版只做过离线验证。
 
 ## 离线复现
 
@@ -67,17 +67,31 @@ python3 research/compare.py
 python3 research/compare.py --baseline
 ```
 
-## 第一张测试页
+## 扩展离线验证
+
+在 macOS 上用 uv 运行 [样稿生成器](research/samples.py)，首次运行需获取 ReportLab 和 Pillow。样稿使用系统华文黑体，生成在 `output/pdf/`，不提交 Git。以下命令不会出纸。
+
+```sh
+uv run research/samples.py
+python3 research/compare.py --baseline --build-dir build --extended
+python3 research/test_queue_safety.py
+```
+
+扩展检查包括标定、中文灰阶、三页双面末面空白、A/B 单页，以及实验版拒绝错误机型标记、纸型和分辨率。去掉 `--baseline` 可以实时对照联想过滤器，额外核验标定页解码摘要。最后一条命令用模拟队列检查回退逻辑。
+
+生成样稿后，`--extended` 与 `--export-stock 新目录` 组合会同时导出各参与驱动的 `calibration-*.prn`。纸面比较须使用同一份 `calibration.pdf` 和 100% 缩放，量取 100 mm 标尺及四角长线交点到纸边的距离。交点设计净距为 10 mm。
+
+## 原始作业测试
 
 **第一阶段只验证打印数据，保留原有队列和驱动。** 本机 `man lpr` 的 `-l` 表示数据已经排好版，直接发送，等价于 `-o raw`。打印队列仍负责 USB 传输。此步骤不依赖另一个安装好的过滤器。若系统拒绝 raw 作业，停止并检查，不要去掉 `-l` 重试。
 
-1. 查看现有队列，确认目标仍为 LJ2405D、无在途作业、纸盒有 A4 普通纸。以下只生成三个文件，不会出纸。导出目录必须尚不存在。
+1. 查看现有队列，确认目标仍为 LJ2405D、无在途作业、纸盒有 A4 普通纸。以下只生成三个原版样稿，不会出纸。改用 `--export` 可导出实验版。导出目录必须尚不存在。
 
    ```sh
    lpstat -p Lenovo_LJ2405D -d
    lpstat -o Lenovo_LJ2405D
    samples="$(mktemp -d)/samples"
-   python3 research/compare.py --baseline --export "$samples"
+   python3 research/compare.py --baseline --export-stock "$samples"
    ```
 
 2. 以下命令**会实际出纸**。先只发单面一张，预期左上角出现 FIRST TOP LEFT 1。观察有无乱码、空白、多出纸或偏移。异常时在打印中心只取消本次任务，停止后续测试。无需恢复驱动。
@@ -98,33 +112,46 @@ python3 research/compare.py --baseline
 
 ## 备份和回退
 
-第一阶段无需卸载、覆盖或恢复任何驱动。建议在安装测试队列或升级系统之前，把原安装包和配置另存一份。下面是这台 Mac 的可选备份命令，备份放在用户目录下，包含个性化设置和设备信息，请勿提交到 Git。
+安装前先确认原队列 `Lenovo_LJ2405D` 为默认、连接本机 LJ2405D USB 且空闲。以桌面用户运行，勿对整个脚本使用 sudo。备份脚本默认从 `$HOME/Downloads/LenovoPrinterDrivers_4.0.3.dmg` 读取安装包，也可传入文件路径。
 
 ```sh
-(
-  set -eu
-  umask 077
-  backup="$(mktemp -d "$HOME/LJ2405D-backup.XXXXXXXX")"
-  echo "$backup"
-  cp /etc/cups/ppd/Lenovo_LJ2405D.ppd "$backup/"
-  cp "$HOME/Downloads/LenovoPrinterDrivers_4.0.3.dmg" "$backup/"
-  cp "$HOME/.cups/lpoptions" "$backup/"
-  cp "$HOME/Library/Preferences/com.apple.print.custompresets.forprinter.Lenovo_LJ2405D.plist" "$backup/"
-  lpstat -v Lenovo_LJ2405D > "$backup/device.txt"
-  lpstat -d > "$backup/default.txt"
-  lpoptions -p Lenovo_LJ2405D > "$backup/options.txt"
-  ditto -c -k --keepParent /Library/Printers/Lenovo "$backup/Lenovo.zip"
-  unzip -tq "$backup/Lenovo.zip"
-  (cd "$backup" && shasum -a 256 * > SHA256SUMS)
-)
+./research/backup.sh
+python3 research/test_queue.py stage
 ```
 
-本机安装包文件名为 4.0.3，队列 PPD 为 4.0.6，两者版本字段不同。保留当前文件副本便于比较，尚未验证仅重新安装此 DMG 能否完整还原。备份 Intel 驱动无法恢复 macOS 28 移除的翻译能力。
+[备份脚本](research/backup.sh)在用户主目录创建私有目录，保存安装包、驱动归档、PPD、设备信息及可用的用户偏好。确认归档检查和 SHA-256 校验全部通过。安装包和当前 PPD 版本字段不同，尚未验证用 DMG 完整恢复。`stage` 仅在 `build/` 生成专用 PPD 并检查结构。
 
-**第二阶段验证应用打印**。通过第一阶段后，再为实验版建立独立过滤器路径与专属 PPD，指向同一个 USB URI，队列建议命名为 `LJ2405D_ARM_Test`。应先核对路径、所有权、执行权限和签名，再由 CUPS 做完整检查。构建生成的 PPD 沿用上游过滤器路径，不可直接安装。保持原默认队列，只在打印对话框里手动选择测试队列，一次只用一个队列。验证预览、中文 PDF、灰阶图、四角定位线、奇数页双面及连续作业。若出错，取消测试任务，切回原队列，只移除新建的测试队列和专用文件。不要重置打印系统或覆盖联想目录。
+### 建立独立队列
 
-| 实机记录 | 结果 |
+以下安装操作会请求 macOS 管理员验证。[队列脚本](research/test_queue.py)默认安装原版过滤器至 `/Library/Printers/LJ2405D_ARM_Test/`，用专属 PPD 建立同一 USB URI 上的不共享队列，仅提供 A4、600 dpi。已存在同名队列或目录时会停止。`install --variant trial` 仅用于另行验证实验版。
+
+```sh
+python3 research/test_queue.py install
+python3 research/test_queue.py check
+```
+
+一次只使用一个队列。在“预览”选择 `LJ2405D_ARM_Test`，用 `quality.pdf` 测试单面图文，`duplex.pdf` 测试三页长边和短边，`job-a.pdf` 和 `job-b.pdf` 测试份数和顺序。直接打印 PDF，不使用 raw。macOS 可能把上次使用的打印机设为默认，应用打印后检查 `lpstat -d`。若已变为测试队列，运行下行命令恢复联想默认值。
+
+```sh
+python3 research/test_queue.py restore-default
+```
+
+### 卸载测试队列
+
+异常时只取消测试任务，切回原队列。确认两队列空闲且默认值已恢复，再运行以下命令。仅移除测试队列及专用过滤器，保留备份。不要重置打印系统或覆盖联想目录。
+
+```sh
+python3 research/test_queue.py remove
+```
+
+## 实机结果
+
+| 测试 | 结果 |
 |---|---|
-| 实验版单面、长边、短边 | 通过，共 3 张纸，5 个印面 |
-| 原版 brlaser 对照 | 待测，当前 --export 只导出实验版 |
-| 应用打印、页面位置、灰阶、连续作业 | 待测 |
+| 初版实验补丁 raw 短文本 | 单面、长边、短边通过，共 3 张 |
+| 原版 raw 短文本 | 三种模式通过，共 3 张 |
+| 标定页 | 联想和原版都出现倾斜，检查纸盒后原版复测改善。100 mm 标尺实测 100 mm，四角净距未量 |
+| 原版专用队列 | 预览单面中文、细线、灰阶和位图通过。三页长短边双面各 2 张，末页背面留白 |
+| 连续任务与重连 | 按顺序出纸 A、A、B，USB 重连后 B 正常 |
+
+原版使用上游双面策略。实验版保留在仓库供对照。CUPS 在添加队列时已提示传统驱动将被弃用，当前结果仅适用于实测系统。

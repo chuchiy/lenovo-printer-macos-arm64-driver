@@ -1,10 +1,20 @@
 --- a/src/main.cc
 +++ b/src/main.cc
-@@ -52 +52,2 @@
+@@ -52 +52,3 @@
 -  return cupsRasterReadPixels(ras, buf.data(), buf.size()) == buf.size();
++  // Match the Lenovo left margin at 600 dpi (24 monochrome pixels).
 +  std::fill_n(buf.begin(), 3, 0);
 +  return cupsRasterReadPixels(ras, buf.data() + 3, buf.size() - 3) == buf.size() - 3;
-@@ -195 +196 @@
+@@ -180,0 +183,8 @@
++      // Only accept the paired LJ2405D PPD and the calibrated raster mode.
++      if (header.cupsInteger[9] != 2405
++          || std::string(header.cupsPageSizeName) != "A4"
++          || header.PageSize[0] != 595 || header.PageSize[1] != 842
++          || header.HWResolution[0] != 600 || header.HWResolution[1] != 600) {
++        fprintf(stderr, "ERROR: Expected LJ2405D A4 600 dpi raster.\n");
++        return 1;
++      }
+@@ -195 +205 @@
 -                      header.cupsBytesPerLine,
 +                      header.cupsBytesPerLine + 3,
 --- a/src/job.cc
@@ -15,6 +25,3 @@
 @@ -130 +130 @@
 -  const int lines_per_band = 64;
 +  const int lines_per_band = 128;
-@@ -149 +149 @@
--  fputs("1030M\f", out_);
-+  fputs("\f", out_);

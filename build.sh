@@ -44,7 +44,10 @@ git -C "$src" archive "$rev" | tar -xf - -C "$work"
     # The duplex command change and the back-side rotation must be paired.
     grep -Fqx '*cupsBackSide: "Rotated"' stock/brl2300d.ppd
     grep -Fqx '*ImageableArea A4/A4: "8 8 587 826"' stock/brl2300d.ppd
-    sed -e '/^\*cupsBackSide: "Rotated"$/d' \
+    sed -E -e '/^\*cupsBackSide: "Rotated"$/d' \
+        -e '/^\*Resolution 600dpi/s|/HWResolution|/cupsInteger9 2405/HWResolution|' \
+        -e '/^\*Resolution /{ / 600dpi\//!d; }' \
+        -e '/^\*(PageSize|PageRegion|ImageableArea|PaperDimension) /{ / A4\//!d; }' \
         -e 's|^\*ImageableArea A4/A4: "8 8 587 826"$|*ImageableArea A4/A4: "12 12 583 830"|' \
         stock/brl2300d.ppd > trial/lj2405d.ppd
     grep -Fqx '*ImageableArea A4/A4: "12 12 583 830"' trial/lj2405d.ppd
