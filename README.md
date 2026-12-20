@@ -1,157 +1,198 @@
-# Lenovo LJ2405D 在 Apple Silicon 上的驱动验证
+# 在 Apple Silicon Mac 上用 brlaser 驱动联想 LJ2405D
 
-Apple Silicon · macOS 27 · CUPS 2.3 · USB
+用 USB 连接打印机，在 Mac 上编译 [brlaser 6.2.8](https://github.com/Owl-Maintain/brlaser/tree/edf2770c4573973d5b90ce57ec407e675348c196)，然后添加一台名为 **LJ2405D_ARM_Test** 的打印机。安装后可以直接从“预览”等应用打印，无需手动转换文件。
 
-**推荐使用原版 brlaser 的 arm64 过滤器和专用测试 PPD。** 2026-12-20 在 macOS 27.0.1 上实测，原版已通过 A4、600 dpi 单面和双面短文本、预览中文图文打印、三页双面、连续多份和 USB 重连。保留联想默认队列，应用中手动选择 `LJ2405D_ARM_Test`。四角净距、长文档、其他纸型和 macOS 28 仍待验证。
+## 为什么要换用 brlaser
 
-详见 [LJ2405D 驱动分析与研究过程](LJ2405D-驱动分析与研究过程.md)，包括中间实验、纸面结果、Git 改动位置及下一步测试计划。
+本项目实测的联想 LJ2405D 官方驱动（PPD 版本 4.0.6）中，负责转换打印页面的 `rastertobrother2300` 只有 Intel 版本。在 Apple Silicon Mac 上，它需要 Rosetta 才能运行。因此，即使系统仍能识别 USB 打印机，升级 macOS 后也可能无法打印。
+
+- **macOS 27** 仍支持 Rosetta，但[升级到 macOS 27.0 后，系统不会自动恢复此前安装的 Rosetta](https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes#Rosetta)。如果要继续使用这版联想驱动，可能需要重新安装 Rosetta。
+- **macOS 28** 将移除 Rosetta 对通用 Intel 软件的支持。[Apple 保留的兼容功能](https://support.apple.com/zh-cn/102527)仅适用于部分旧游戏，不涵盖打印驱动。这版联想驱动将无法再依靠 Rosetta 运行。
+
+本项目使用原版 brlaser 的 **arm64 过滤器**转换页面，配套的 **PPD（打印机描述文件）**告诉 macOS 如何调用它。两者都要安装。新队列无需 Rosetta，可与原联想驱动共存。
+
+| 适用范围 | 已验证的配置 |
+|---|---|
+| 电脑与系统 | Apple Silicon，macOS 27.0.1，CUPS 2.3 |
+| 打印机 | 联想 LJ2405D，USB 直连 |
+| 打印选项 | A4 普通纸，600 dpi，单面、长边双面、短边双面 |
+
+其他机型、纸型、分辨率和 macOS 28 尚未验证。已安装本项目的用户可以直接跳到[日常打印](#日常打印)。
+
+## 准备环境
+
+打开打印机电源，连接 USB，放入 A4 普通纸。在“终端”中以当前登录用户执行命令。安装过滤器需要管理员权限，编译时无需管理员权限。
+
+```sh
+uname -m
+xcode-select -p
+git --version
+cmake --version
+python3 --version
+command -v ppdc cupsfilter cupstestppd lpadmin lpstat lpinfo
+```
+
+- `uname -m` 应显示 `arm64`。Apple Silicon 上若显示 `x86_64`，请换用原生终端。
+- 没有 Xcode 命令行工具时，运行 `xcode-select --install`，按提示安装后再继续。
+- 若已安装 [Homebrew](https://brew.sh/)，可用 `brew install cmake python` 补齐缺少的工具。
+- 最后一条命令应列出六个 CUPS 工具的路径。缺少工具时先检查系统环境。
 
 ## 一键构建
 
-在仓库根目录运行。首次检出需要初始化子模块。已初始化的工作区直接运行 `./build.sh` 即可。需要 macOS、Xcode 命令行工具、CMake 和系统 CUPS 工具，构建本身不依赖联想驱动或 Rosetta。
+首次下载请用 Git 克隆仓库和固定版本的 brlaser 子模块。直接下载仓库 ZIP 会缺少子模块源码。
+
+```sh
+git clone --recurse-submodules https://github.com/chuchiy/lenovo-printer-macos-arm64-driver.git
+cd lenovo-printer-macos-arm64-driver
+```
+
+已下载仓库的用户直接进入仓库根目录。从这里开始，后续命令都在该目录运行。
 
 ```sh
 git submodule update --init third_party/brlaser
 ./build.sh
-python3 research/compare.py --baseline --build-dir build
-```
-
-[构建脚本](build.sh) 从固定提交导出临时副本，先编译上游并运行单元测试，再应用 [C++ 补丁](research/lj2405d-600dpi.patch)、编译试验版并同步修改 PPD。构建不改动子模块，未提交的子模块修改不会参与构建。默认产物如下。
-
-| 版本 | 过滤器 | 配套 PPD |
-|---|---|---|
-| 原版 | `build/stock/rastertobrlaser` | `build/stock/brl2300d.ppd` |
-| LJ2405D 适配版 | `build/trial/rastertobrlaser` | `build/trial/lj2405d.ppd` |
-
-`build/brdecode` 用于离线解码。也可运行 `./build.sh 新目录`，复验时传入相同的 `--build-dir`。再次运行脚本会更新它创建的输出目录。改动补丁后请重新构建。省略 `--build-dir` 时，对比脚本会调用同一构建脚本，在临时目录重新构建。
-
-**仅供测试**。此命令不安装、不打印。PPD 保留上游的系统过滤器路径，尚未配置为正式安装包。对比脚本直接调用对应的可执行文件。不要将这些 PPD 直接添加到系统队列。
-
-## 为什么选 brlaser
-
-- **现有联想驱动**。测试队列 `Lenovo_LJ2405D` 的 PPD 为 4.0.6。系统调用 `rastertobrother2300` 4.0.1（x86_64 和 i386）及 `commandtobrother` 4.5.2（x86_64），均无 arm64。当前通过 Rosetta 运行。[苹果公告](https://support.apple.com/zh-cn/102527)将通用支持截止在 macOS 27，28 的旧游戏例外不涵盖它们。[联想驱动列表](https://www.lenovoimage.com/index.php/services/servers_drivers?OS=%E5%85%A8&ProCode=48001751&baseclass=&cat_id=2&key_words=)中适配 LJ2405D 的 Mac 包未标明原生 arm64。
-- **Brother 官方驱动**。HL-L2300D 可作为候选。过滤器名称和下面的协议实验提供了线索，尚无证据证明两台机器完全等同。[Brother 的 Apple Silicon 更新计划](https://support.brother.com/g/b/faqend.aspx?c=us&faqid=faq00100873_000&lang=en&pfs=1&prod=hll2300d_us_eu_as)列出的打印驱动预计更新时间为 2027 年 9 月。届时可查[下载页](https://support.brother.com/g/b/downloadtop.aspx?c=us&lang=en&prod=hll2300d_us_eu_as)，用 `file` 核对实际过滤器架构。此时间表没有承诺兼容联想 USB 设备。本次未安装或运行 Brother 官方驱动。
-- **开源驱动**。[Owl-Maintain/brlaser](https://github.com/Owl-Maintain/brlaser) 支持 HL-L2300D 和 HL-2260D，未单列 LJ2405D。两个候选 PPD 的打印参数相同，差异集中在型号标识。选用 `brl2300d.ppd`，基于 6.2.8、提交 [edf2770](https://github.com/Owl-Maintain/brlaser/tree/edf2770c4573973d5b90ce57ec407e675348c196) 做实验。子模块保持上游原样，补丁只应用于临时副本。上游代码许可见 [COPYING](third_party/brlaser/COPYING)。
-- **备选**。如果后续 macOS 无法加载这类 CUPS 过滤器，可把已验证的驱动部署到独立 Linux 打印服务器，用 IPP 共享。前提是服务器能直接通过 USB 驱动这台打印机。普通 USB 转网口设备未必能完成光栅转换。
-
-## 离线对比
-
-系统 `cupsfilter` 将同一份合成 PDF 按各自 PPD 光栅化，再分别调用联想、原版 brlaser 和实验版过滤器。三者输出都能由上游 `brdecode` 解成单色 PBM。两组样稿分别是左上角短文本和每页 63 行的密集文本，每组两页，各试三种装订方式。没有读取真实打印任务。
-
-| 项目 | 联想原驱动 | 原版 brlaser | 实验版 |
-|---|---|---|---|
-| 输入光栅 | 8 位 | 1 位 | 1 位 |
-| 进入页面数据 | PJL 进入 PCL，ESC *b1030m | 相同 | 相同 |
-| A4 可打印区域，单位 pt | 12 12 583 830 | 8 8 587 826 | 与联想一致，每行左侧补 3 个零字节 |
-| 单面、长边、短边指令 | ESC &l0S、1S、2S | 0S、2S、2S，长边背面旋转 | 0S、1S、2S，取消 PPD 背面旋转 |
-| 常规分块、页尾 | 首块 128 行，换页 | 64 行，1030M 后换页 | 128 行上限，保留上游 1030M 后换页 |
-
-原版短文本第一页的首个墨点包围框左上角为 (84,14)，联想为 (75,47)。只改 A4 区域时变成 (51,47)，所以在 600 dpi 下补 24 像素。这些是解码图像坐标，纸面净距仍待测量。原版和初版实验补丁的双面翻页方向均已实测正确。
-
-**实验版通过 12/12 个解码页面 SHA-256 比较及 6/6 个装订指令检查。** [原始记录](research/baseline.txt)每行依次为样稿、模式、驱动、指令、两页摘要。`stock` 是上游对照，`trial` 是实验版。上游 4 个单元测试全部通过。两个构建均经 `file` 确认为 arm64。PPD 用 `cupstestppd -I filters` 检查结构，跳过尚未安装的过滤器路径。
-
-**验证边界**。两种驱动的作业头、纸盒选择、压缩字节流仍有区别。PBM 相同无法证明固件接收、出纸方向或边缘裁切正常。也不能从 PCL 入口推断通用 PCL 驱动可用。基础对比只覆盖文本。扩展测试见下文。[实验补丁](research/lj2405d-600dpi.patch)仅接受带专用 PPD 标记的 A4、600 dpi 光栅。标记用于核对配置，不能识别物理设备。当前精简版只做过离线验证。
-
-## 离线复现
-
-在仓库根目录运行。依赖 Python 3、Git、CMake、Xcode 命令行工具和 macOS CUPS 工具（含 ppdc、cupsfilter、cupstestppd）。无需管理员权限。
-
-```sh
-git submodule update --init third_party/brlaser
-python3 research/compare.py
-```
-
-默认调用已安装的联想过滤器做实时对照。没有 Rosetta 或联想驱动时，可运行下行命令使用本次留存的摘要。系统字体或光栅器变化也可能导致摘要不同，需检查实际差异。
-
-```sh
-python3 research/compare.py --baseline
-```
-
-## 扩展离线验证
-
-在 macOS 上用 uv 运行 [样稿生成器](research/samples.py)，首次运行需获取 ReportLab 和 Pillow。样稿使用系统华文黑体，生成在 `output/pdf/`，不提交 Git。以下命令不会出纸。
-
-```sh
-uv run research/samples.py
-python3 research/compare.py --baseline --build-dir build --extended
-python3 research/test_queue_safety.py
-```
-
-扩展检查包括标定、中文灰阶、三页双面末面空白、A/B 单页，以及实验版拒绝错误机型标记、纸型和分辨率。去掉 `--baseline` 可以实时对照联想过滤器，额外核验标定页解码摘要。最后一条命令用模拟队列检查回退逻辑。
-
-生成样稿后，`--extended` 与 `--export-stock 新目录` 组合会同时导出各参与驱动的 `calibration-*.prn`。纸面比较须使用同一份 `calibration.pdf` 和 100% 缩放，量取 100 mm 标尺及四角长线交点到纸边的距离。交点设计净距为 10 mm。
-
-## 原始作业测试
-
-**第一阶段只验证打印数据，保留原有队列和驱动。** 本机 `man lpr` 的 `-l` 表示数据已经排好版，直接发送，等价于 `-o raw`。打印队列仍负责 USB 传输。此步骤不依赖另一个安装好的过滤器。若系统拒绝 raw 作业，停止并检查，不要去掉 `-l` 重试。
-
-1. 查看现有队列，确认目标仍为 LJ2405D、无在途作业、纸盒有 A4 普通纸。以下只生成三个原版样稿，不会出纸。改用 `--export` 可导出实验版。导出目录必须尚不存在。
-
-   ```sh
-   lpstat -p Lenovo_LJ2405D -d
-   lpstat -o Lenovo_LJ2405D
-   samples="$(mktemp -d)/samples"
-   python3 research/compare.py --baseline --export-stock "$samples"
-   ```
-
-2. 以下命令**会实际出纸**。先只发单面一张，预期左上角出现 FIRST TOP LEFT 1。观察有无乱码、空白、多出纸或偏移。异常时在打印中心只取消本次任务，停止后续测试。无需恢复驱动。
-
-   ```sh
-   lpr -P Lenovo_LJ2405D -l "$samples/single.prn"
-   ```
-
-3. 单面正常后，先测试长边，沿书脊方向翻页。确认背面 SECOND TOP LEFT 2 正立，再测试短边，沿上边翻页。每个任务应使用一张纸。三次正常合计三张。
-
-   ```sh
-   lpr -P Lenovo_LJ2405D -l "$samples/long.prn"
-   ```
-
-   ```sh
-   lpr -P Lenovo_LJ2405D -l "$samples/short.prn"
-   ```
-
-## 备份和回退
-
-安装前先确认原队列 `Lenovo_LJ2405D` 为默认、连接本机 LJ2405D USB 且空闲。以桌面用户运行，勿对整个脚本使用 sudo。备份脚本默认从 `$HOME/Downloads/LenovoPrinterDrivers_4.0.3.dmg` 读取安装包，也可传入文件路径。
-
-```sh
-./research/backup.sh
 python3 research/test_queue.py stage
 ```
 
-[备份脚本](research/backup.sh)在用户主目录创建私有目录，保存安装包、驱动归档、PPD、设备信息及可用的用户偏好。确认归档检查和 SHA-256 校验全部通过。安装包和当前 PPD 版本字段不同，尚未验证用 DMG 完整恢复。`stage` 仅在 `build/` 生成专用 PPD 并检查结构。
+构建会运行上游测试并生成原版和实验版。确认测试通过、过滤器显示 `arm64`，且最后一条命令的 PPD 检查通过。此时还没有安装或打印。
 
-### 建立独立队列
+| 安装要用的文件 | 用途 |
+|---|---|
+| `build/stock/rastertobrlaser` | 原版 arm64 过滤器 |
+| `build/LJ2405D_ARM_Test-stock.ppd` | 指向专用过滤器路径的 LJ2405D 描述文件 |
 
-以下安装操作会请求 macOS 管理员验证。[队列脚本](research/test_queue.py)默认安装原版过滤器至 `/Library/Printers/LJ2405D_ARM_Test/`，用专属 PPD 建立同一 USB URI 上的不共享队列，仅提供 A4、600 dpi。已存在同名队列或目录时会停止。`install --variant trial` 仅用于另行验证实验版。
+请勿直接添加 `build/stock/brl2300d.ppd`，其中仍是上游的过滤器路径。日常安装不需要 `build/trial/` 中的实验版。
+
+## 安装驱动
+
+先查看本机的打印队列和默认打印机。记下原默认值，等正在打印的任务完成。设备地址可能包含序列号，请勿公开完整输出。
+
+```sh
+lpstat -p -d
+lpstat -v
+```
+
+**以下两种方式选一种。** 如果已经有 `LJ2405D_ARM_Test`，请先[检查安装](#检查安装)，不要重复添加。
+
+### 方式 A　已有联想默认队列
+
+这条路径已在实机验证。原队列名须为 `Lenovo_LJ2405D`，且为当前默认打印机。检查设备地址以 `usb://Lenovo/LJ2405D` 开头，第二条命令应无待处理任务。
+
+```sh
+lpstat -v Lenovo_LJ2405D
+lpstat -o Lenovo_LJ2405D
+```
+
+如需保存原驱动及配置，可先按[备份和回退](#备份和回退)操作。随后执行以下命令，在 macOS 系统弹窗中完成管理员验证。**不要给 Python 脚本加 sudo。**
 
 ```sh
 python3 research/test_queue.py install
 python3 research/test_queue.py check
 ```
 
-一次只使用一个队列。在“预览”选择 `LJ2405D_ARM_Test`，用 `quality.pdf` 测试单面图文，`duplex.pdf` 测试三页长边和短边，`job-a.pdf` 和 `job-b.pdf` 测试份数和顺序。直接打印 PDF，不使用 raw。macOS 可能把上次使用的打印机设为默认，应用打印后检查 `lpstat -d`。若已变为测试队列，运行下行命令恢复联想默认值。
+看到 `Test filter and queue verified.` 即可跳到[日常打印](#日常打印)。脚本沿用原队列的 USB 地址，另建一个不共享的队列，保留原联想驱动及配置。
+
+### 方式 B　没有联想队列或队列名称不同
+
+可直接使用 CUPS 发现的 USB 地址。此路径使用同一套过滤器和专用 PPD，尚未在全新系统上独立验证。无需先安装联想驱动。
+
+先确认只连接了一台 LJ2405D。下面的命令只查找设备。应看到一行以 `direct usb://Lenovo/LJ2405D` 开头的结果。无结果时先检查电源和 USB 连接。
 
 ```sh
-python3 research/test_queue.py restore-default
+lpinfo -v | grep -F 'usb://Lenovo/LJ2405D'
 ```
 
-### 卸载测试队列
+确认后整体复制执行下面的命令。它会重新读取完整地址，包括设备序列号，并检查队列名称和安装目录是否已被占用。任何一步报错都应先停止排查。
 
-异常时只取消测试任务，切回原队列。确认两队列空闲且默认值已恢复，再运行以下命令。仅移除测试队列及专用过滤器，保留备份。不要重置打印系统或覆盖联想目录。
+```sh
+(
+  set -eo pipefail
+  queue=LJ2405D_ARM_Test
+  dir="/Library/Printers/$queue"
+  ppd="build/$queue-stock.ppd"
+  uri="$(lpinfo -v | awk '$1 == "direct" && $2 ~ /^usb:\/\/Lenovo\/LJ2405D(\?|$)/ {print $2; n++} END {if (n != 1) exit 1}')"
+  if lpstat -p "$queue" >/dev/null 2>&1 || [ -e "$dir" ] || [ -e "/etc/cups/ppd/$queue.ppd" ]; then
+    echo "队列或目录已存在，停止安装。"
+    exit 1
+  fi
+  python3 research/test_queue.py stage
+  sudo mkdir -m 755 "$dir"
+  sudo install -o root -g wheel -m 755 build/stock/rastertobrlaser "$dir/rastertobrlaser"
+  cupstestppd "$ppd"
+  lpadmin -p "$queue" -D "$queue" -v "$uri" -P "$ppd" -o printer-is-shared=false -E
+)
+```
+
+## 检查安装
+
+两种安装方式都可用以下命令检查，无需出纸。方式 B 请用这里的命令，脚本的 `check` 子命令还会核对原联想队列。
+
+```sh
+lpstat -p LJ2405D_ARM_Test -d
+lpstat -v LJ2405D_ARM_Test
+lpoptions -p LJ2405D_ARM_Test -l | grep -E '^(PageSize|Resolution|Duplex)/'
+file /Library/Printers/LJ2405D_ARM_Test/rastertobrlaser
+cupstestppd /etc/cups/ppd/LJ2405D_ARM_Test.ppd
+```
+
+确认队列已启用、USB 地址对应 LJ2405D、纸型为 A4、分辨率为 600 dpi，并能看到双面选项。过滤器应显示 `arm64`，PPD 检查应通过。安装后无需保留终端窗口，系统会从 `/Library/Printers/LJ2405D_ARM_Test/` 加载过滤器。
+
+## 日常打印
+
+1. 在“预览”打开一份 PDF，按 **⌘P**，选择 **LJ2405D_ARM_Test**。
+2. 选择 A4、纵向、1 份。首次使用先关闭双面，仅打印第 1 页。需要保留原尺寸时，选“缩放”并输入 **100%**。
+3. 单面正常后，用两页文档试双面。竖版文档像书本一样左右翻页选**长边**，像挂历一样上下翻页选**短边**。
+4. 若保留了原队列，一次只用一个队列向同一台打印机发送任务。应用打印后可运行 `lpstat -d` 检查默认打印机。
+
+也可以从终端打印。以下命令**会实际出纸**，替换文件路径后选择需要的一条执行。
+
+```sh
+lp -d LJ2405D_ARM_Test -o media=A4 -o sides=one-sided "/路径/文档.pdf"
+lp -d LJ2405D_ARM_Test -o media=A4 -o sides=two-sided-long-edge "/路径/文档.pdf"
+lp -d LJ2405D_ARM_Test -o media=A4 -o sides=two-sided-short-edge "/路径/文档.pdf"
+```
+
+## 常见问题
+
+| 现象 | 处理方法 |
+|---|---|
+| 构建提示未初始化 brlaser 或版本不符 | 在仓库根目录执行 `git submodule update --init third_party/brlaser`，再运行 `./build.sh` |
+| 安装提示原队列不存在、设备地址不符或默认值不同 | 核对 `lpstat -p -d` 和 `lpstat -v`。原队列名称或默认值与方式 A 不符时，可选择方式 B |
+| 添加队列时提示传统打印机驱动已弃用 | 在实测系统上仍可安装。按“检查安装”核对结果，后续 macOS 的兼容性需另行验证 |
+| 提示过滤器失败或缺少过滤器 | 检查专用 PPD 和过滤器路径，运行 `cupstestppd /etc/cups/ppd/LJ2405D_ARM_Test.ppd`。不要将过滤器指向仓库或临时目录 |
+| 任务停在队列里 | 在“打印中心”检查暂停、缺纸和连接状态。用 `lpstat -o LJ2405D_ARM_Test` 查看任务，避免重复提交 |
+| 纸面倾斜或尺寸不对 | 理齐纸叠，让纸盒导板贴住纸边，核对 A4 和 100% 缩放。可按[实验说明](research/experiments.md#扩展离线验证)生成标定页 |
+
+## 备份和回退
+
+**安装前备份（可选）**　已有原厂驱动和 `Lenovo_LJ2405D` 队列时，可运行下列脚本。默认安装包为 `$HOME/Downloads/LenovoPrinterDrivers_4.0.3.dmg`，位置不同时将实际路径作为第一个参数传入。
+
+```sh
+./research/backup.sh
+```
+
+脚本在用户主目录创建私有备份，保存驱动、安装包、PPD、设备信息和可用的用户偏好。检查归档和 SHA-256 校验结果，妥善保管备份。仅重新运行原厂安装包能否完整恢复配置尚未验证。
+
+**切回原打印机**　若 macOS 自动将上次使用的打印机设为默认，可在系统设置中重新选择原默认打印机。方式 A 也可执行 `python3 research/test_queue.py restore-default`。只想切回原驱动时，无需卸载。
+
+**卸载方式 A**　先恢复联想默认队列，确认两个队列均无待处理任务，再执行以下命令。它只移除本项目的队列和专用过滤器。
 
 ```sh
 python3 research/test_queue.py remove
 ```
 
-## 实机结果
+**卸载方式 B**　先确认该队列和目录由本次手动安装创建，并检查 `lpstat -o LJ2405D_ARM_Test` 没有输出。删除队列会取消其未完成的作业。确认后逐步执行，遇错停止。
 
-| 测试 | 结果 |
-|---|---|
-| 初版实验补丁 raw 短文本 | 单面、长边、短边通过，共 3 张 |
-| 原版 raw 短文本 | 三种模式通过，共 3 张 |
-| 标定页 | 联想和原版都出现倾斜，检查纸盒后原版复测改善。100 mm 标尺实测 100 mm，四角净距未量 |
-| 原版专用队列 | 预览单面中文、细线、灰阶和位图通过。三页长短边双面各 2 张，末页背面留白 |
-| 连续任务与重连 | 按顺序出纸 A、A、B，USB 重连后 B 正常 |
+```sh
+lpadmin -x LJ2405D_ARM_Test &&
+  sudo rm /Library/Printers/LJ2405D_ARM_Test/rastertobrlaser &&
+  sudo rmdir /Library/Printers/LJ2405D_ARM_Test
+```
 
-原版使用上游双面策略。实验版保留在仓库供对照。CUPS 在添加队列时已提示传统驱动将被弃用，当前结果仅适用于实测系统。
+请保留原有打印机和联想目录，无需重置打印系统。
+
+## 延伸阅读
+
+- [对照实验与实机结果](research/experiments.md) 包含样稿生成、离线对比、原始作业测试与验证范围。
+- [驱动分析与研究过程](LJ2405D-驱动分析与研究过程.md) 记录选型、协议差异和补丁依据。
+- [brlaser 许可证](third_party/brlaser/COPYING) 随上游子模块提供。
